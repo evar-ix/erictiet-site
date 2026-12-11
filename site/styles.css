@@ -19,6 +19,7 @@
 
   --measure: 36rem;
   --glide: cubic-bezier(0.22, 0.61, 0.36, 1); /* soft landing, no overshoot */
+  --morph: cubic-bezier(0.32, 0.72, 0, 1); /* the island growing from the bar */
   --bar: calc(env(safe-area-inset-top, 0px) + 3rem);
   --serif: "Newsreader", Georgia, "Times New Roman", serif;
 }
@@ -72,8 +73,6 @@ main > h1:first-child { padding-top: 3rem; }
   translate: -50% 0;
   background: #000;
   border-radius: 0 0 var(--corner) var(--corner);
-  box-shadow: 0 14px 40px rgb(0 0 0 / 35%);
-  animation: island-open 0.75s cubic-bezier(0.3, 1.35, 0.45, 1) 1.25s backwards;
 }
 
 /* the inward curves where it meets the top bar */
@@ -94,28 +93,84 @@ main > h1:first-child { padding-top: 3rem; }
   background: radial-gradient(circle at 100% 100%, transparent var(--flare), #000 calc(var(--flare) + 0.5px));
 }
 
-.identity, .about { animation: island-text 0.4s ease-out 1.65s backwards; }
+/* Tucked into the bar until it, or the tab, is hovered or tapped: the black
+   shape grows out of the tab, then the text settles in. island.js adds .tuck, so
+   the details still show if scripts are off. */
+.island-shape,
+.island-shape::before,
+.island-shape::after { transition: all 0.45s var(--morph); }
+.identity, .about { transition: opacity 0.12s ease, translate 0.45s var(--morph); }
 
-/* Hover: the island swells very slightly, still joined to the bar. Scaling
-   (not resizing) lets it move in sub-pixel steps. */
-.island-shape { transform-origin: 50% 0; transition: scale 0.7s var(--glide), box-shadow 0.7s var(--glide); }
-.identity, .about { transition: translate 0.7s var(--glide); }
+.tuck .island { pointer-events: none; }
+.tuck .island-shape { width: 7.5rem; height: 2rem; border-radius: 0 0 1rem 1rem; }
+.tuck .identity,
+.tuck .about { opacity: 0; translate: 0 -0.35rem; }
+/* once the tab has retired there is nothing left hanging from the bar */
+.tuck.learned .island-shape { height: 0; }
+.tuck.learned .island-shape::before,
+.tuck.learned .island-shape::after { scale: 0; }
+.island-shape::before { transform-origin: 100% 0; }
+.island-shape::after { transform-origin: 0 0; }
 
-@media (hover: hover) {
-  .island:hover .island-shape {
-    scale: 1.018 1.028;
-    box-shadow: 0 17px 46px rgb(0 0 0 / 42%);
-  }
-  .island:hover .identity,
-  .island:hover .about { translate: 0 0.15rem; }
+.tuck.island-open .island { pointer-events: auto; }
+.tuck.island-open .island-shape {
+  width: 100%;
+  height: 100%;
+  border-radius: 0 0 var(--corner) var(--corner);
+  transition-duration: 0.6s;
+}
+.tuck.island-open .island-shape::before,
+.tuck.island-open .island-shape::after { scale: 1; }
+.tuck.island-open .identity,
+.tuck.island-open .about {
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity 0.35s ease 0.16s, translate 0.6s var(--morph) 0.1s;
 }
 
-@keyframes island-open {
-  from { width: 8rem; height: 0; }
+/* The tab hanging from the bar: the hint that there is more to see. */
+.peek {
+  display: none;
+  position: fixed;
+  top: var(--bar);
+  left: 50%;
+  z-index: 2;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  width: 7.5rem; /* the shape grows from exactly here */
+  height: 2rem;
+  translate: -50% 0;
+  margin: 0;
+  padding: 0 0 0.2rem;
+  border: 0;
+  border-radius: 0 0 1rem 1rem;
+  background: #000;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 0.3s ease 0.25s, color 0.2s ease;
+  animation: links-in 0.45s ease-out 1.35s backwards;
 }
+.tuck .peek { display: flex; }
+.tuck.learned .peek { display: none; }
+.peek:hover { color: var(--foreground); }
+.peek:focus-visible { outline: 2px solid var(--foreground); outline-offset: -3px; }
+.island-open .peek { opacity: 0; transition: opacity 0.15s ease; }
 
-@keyframes island-text {
-  from { opacity: 0; filter: blur(6px); }
+.peek svg {
+  width: 0.7rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: nudge 1.4s ease-in-out 2s 3; /* bobs a few times, then rests */
+}
+@keyframes nudge {
+  50% { translate: 0 3px; }
 }
 
 a {
@@ -144,9 +199,23 @@ h1 {
   letter-spacing: -0.015em;
 }
 
-nav { display: flex; flex: 1 0 auto; gap: 0.45rem; min-width: max-content; }
-nav a { flex: none; font-size: 0.88rem; }
-nav a:first-child { margin-left: auto; }
+/* Social links, on the right of the top bar. */
+.links {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  right: calc(env(safe-area-inset-right, 0px) + 1.25rem);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  height: 3rem;
+  animation: links-in 0.45s ease-out 1.35s backwards;
+}
+.links a { font-size: 0.92rem; }
+
+@keyframes links-in {
+  from { opacity: 0; }
+}
 
 .about { margin-top: 1.25rem; }
 
@@ -178,21 +247,17 @@ li::before { content: "\2022"; }
 
 .garden canvas { display: block; width: 100%; height: 100%; }
 
-@media (max-width: 22rem) {
-  nav { flex-basis: 100%; }
-  nav a:first-child { margin-left: 0; }
-}
-
 @media (min-width: 40rem) {
   main { width: min(100% - 12rem, var(--measure)); }
   .island { padding: 0.9rem 2rem 1.7rem; }
   .identity { column-gap: 1.5rem; }
-  nav { gap: 0.6rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   a { transition: none; }
-  .island-shape, .identity, .about { animation: none; transition: none; }
+  .island-shape, .island-shape::before, .island-shape::after, .identity, .about, .peek,
+  .tuck.island-open .island-shape, .tuck.island-open .identity, .tuck.island-open .about { transition: none; }
+  .links, .peek, .peek svg { animation: none; }
   .clock, .clock-face, .clock-looks { transition: none; }
 }
 

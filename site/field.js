@@ -49,6 +49,7 @@
   precision highp float;
   uniform vec2 uRes;
   uniform float uT, uScale;
+  uniform float uWind; // extra wind after dark, 0..1
   uniform sampler2D tPush; // how far the cursor has pushed each spot
   uniform vec2 uGrid;      // buffer px covered by that texture
   const float TAU = 6.28318530718;
@@ -97,8 +98,9 @@
     float sub = pfbm(q * 2.2 - vec2(4.0 * uT, 0.0), vec2(4.0, 1000.0)) * 2.0 - 1.0;
     float gust = smoothstep(0.25, 0.9, (0.5 + 0.5 * sin(TAU * 1.1 * q.x - TAU * 3.0 * uT))
                  * (0.5 + 0.9 * pfbm(q * 4.0 - vec2(8.0 * uT, 0.0), vec2(8.0, 1000.0))));
-    float amp = 0.55 + 0.35 * gust;
-    float own = 0.1 * sin(TAU * 6.0 * uT + aParam.z) + 0.05 * sin(TAU * 9.0 * uT + aParam.z * 1.7);
+    float amp = (0.55 + 0.35 * gust) * (1.0 + 0.3 * uWind);
+    float own = (0.1 * sin(TAU * 6.0 * uT + aParam.z) + 0.05 * sin(TAU * 9.0 * uT + aParam.z * 1.7))
+                * (1.0 + 0.3 * uWind);
 
     int kind = int(aKind.x + 0.5);
     float base = 1.08 + (pnoise(q * 5.0 + 31.0, vec2(1000.0)) - 0.5) * 1.5 + (fract(aParam.z * 0.731) - 0.5) * 0.35;
@@ -356,7 +358,7 @@
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
     const u = {};
-    for (const n of ["uRes", "uT", "uScale", "tPush", "uGrid", "uNight", "uGold", "uDawn", "uFly", "uCover", "tColor", "tDir", "tCells", "tAtlas"]) {
+    for (const n of ["uRes", "uT", "uWind", "uScale", "tPush", "uGrid", "uNight", "uGold", "uDawn", "uFly", "uCover", "tColor", "tDir", "tCells", "tAtlas"]) {
       u[n] = gl.getUniformLocation(p, n);
     }
     return { p, u };
@@ -606,6 +608,7 @@
   }
 
   function draw(phase) {
+    const { night, gold, dawn } = daylight();
     // 1. the strands
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.field);
     gl.viewport(0, 0, W, H);
@@ -616,6 +619,7 @@
     gl.useProgram(strand.p);
     gl.uniform2f(strand.u.uRes, W, H);
     gl.uniform1f(strand.u.uT, phase);
+    gl.uniform1f(strand.u.uWind, night);
     gl.uniform1f(strand.u.uScale, scale);
     bind(0, pushTex);
     gl.uniform1i(strand.u.tPush, 0);
@@ -645,7 +649,6 @@
     gl.uniform1i(glyph.u.tAtlas, 1);
     gl.uniform2f(glyph.u.uRes, W, H);
     gl.uniform1fv(glyph.u.uCover, covers);
-    const { night, gold, dawn } = daylight();
     gl.uniform1f(glyph.u.uDawn, dawn);
     gl.uniform1f(glyph.u.uNight, night);
     gl.uniform1f(glyph.u.uGold, gold);
@@ -676,6 +679,52 @@
   addEventListener("blur", lift);
   document.documentElement.addEventListener("mouseleave", lift);
 
+  // The island stirs the field too, like a puff of air from its outline: outward
+  // as it opens and back in, more gently, as it closes. Each spot is eased into
+  // it and the edge of the gust is uneven, so no ring can be seen.
+  // CSS px/s, CSS px, spring speed given, seconds each spot is pushed for
+  const WAVE = { speed: 520, reach: 300, kick: 11, push: 0.32 };
+  let waves = [];
+
+  addEventListener("island", (e) => {
+    const island = document.querySelector(".island");
+    if (!island || reduced) return;
+    const r = island.getBoundingClientRect();
+    waves.push({
+      // the rectangle inside the island's rounded corners, measured from the bottom
+      left: r.left + 36, right: r.right - 36, low: cssH - r.bottom + 36, high: cssH - r.top,
+      strength: e.detail.open ? 1 : -0.6,
+      age: e.detail.open ? -0.1 : 0, // opening hits once the shape has mostly arrived
+    });
+    waves = waves.slice(-3);
+    stirring = true;
+  });
+
+  function ripple(dt) {
+    for (const wave of waves) {
+      wave.age += dt;
+      for (let gy = 0, i = 0; gy < gridH; gy++) {
+        for (let gx = 0; gx < gridW; gx++, i += 2) {
+          const px = (gx + 0.5) * GRID, py = (gy + 0.5) * GRID;
+          const dx = px - Math.max(wave.left, Math.min(wave.right, px));
+          const dy = py - Math.max(wave.low, Math.min(wave.high, py));
+          const from = Math.hypot(dx, dy);
+          const d = Math.max(0, from - 36); // distance outside the island
+          if (d >= WAVE.reach || from === 0) continue;
+          const uneven = Math.sin(px * 0.031 + py * 0.017) + Math.sin(py * 0.043 - px * 0.012);
+          const u = (wave.age - d / WAVE.speed - 0.035 * uneven) / WAVE.push; // 0..1 while pushed
+          if (u <= 0 || u >= 1) continue;
+          const swell = (2 / WAVE.push) * Math.pow(Math.sin(Math.PI * u), 2); // sums to 1
+          const fall = Math.pow(1 - d / WAVE.reach, 1.5) * (1 + 0.2 * uneven);
+          const kick = wave.strength * WAVE.kick * fall * swell * dt;
+          speed[i] += (dx / from) * kick;
+          speed[i + 1] += (dy / from) * kick;
+        }
+      }
+    }
+    waves = waves.filter((wave) => wave.age < WAVE.reach / WAVE.speed + WAVE.push + 0.1);
+  }
+
   // Push every spring near the path the cursor took since the last frame, then
   // let them all move. A spot keeps its goal for a moment and eases off it, and
   // the spring never jumps, so quick passes and returns stay fluid.
@@ -687,7 +736,8 @@
     const fade = Math.exp(-dt * 2.6);
     const steps = Math.max(1, Math.ceil(dt / 0.016));
     const h = dt / steps;
-    let moving = 0;
+    let moving = waves.length; // stay at full rate while a ring is travelling
+    ripple(dt);
     for (let gy = 0, i = 0; gy < gridH; gy++) {
       for (let gx = 0; gx < gridW; gx++, i += 2) {
         goal[i] *= fade;
@@ -725,9 +775,11 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (now - last < 1000 / (stirring || pointer.on ? 60 : FPS) - 2) return;
-    stir(Math.min(0.1, (now - last) / 1000));
+    const dt = Math.min(0.1, (now - last) / 1000);
+    stir(dt);
     last = now;
-    phase = (now / 1000 / LOOP) % 1;
+    // the wind blows a little quicker at night; stepping the phase avoids jumps
+    phase = (phase + (dt / LOOP) * (1 + 0.3 * (light ? light.night : 0))) % 1;
     draw(phase);
   }
 
