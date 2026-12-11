@@ -1,5 +1,6 @@
 /* A field of ASCII grass in the wind, with batches of small red spider
- * lilies. Strand motion, lighting and the glyph pass are adapted from
+ * lilies. The light follows the real sun over Sydney, and fireflies come out
+ * at night. Strand motion, lighting and the glyph pass are adapted from
  * living-ascii (https://github.com/yusen-dev/living-ascii). Where living-ascii
  * reads a photo, this draws its hills and colours from noise, so there is
  * nothing to download.
@@ -208,6 +209,8 @@
   uniform sampler2D tCells, tAtlas;
   uniform vec2 uRes;
   uniform float uCover[${glyphs}];
+  uniform float uNight, uGold; // 0..1, from the sun's height
+  uniform float uDawn; // 1 while the sun is climbing
   out vec4 outColor;
   float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
   void main() {
@@ -244,7 +247,44 @@
     col = mix(col, c * (m > 0.5 ? 1.15 : 0.8), red); // keep the red solid
     vec2 vg = (gl_FragCoord.xy / uRes - 0.5) * vec2(1.15, 0.85);
     col *= 1.0 - 0.25 * pow(clamp(dot(vg, vg) * 2.4, 0.0, 1.0), 1.6);
+    // sunset glows warm and sunrise is cooler; night is dim, blue moonlight
+    col *= mix(vec3(1.0), mix(vec3(1.16, 0.84, 0.62), vec3(1.02, 0.90, 0.88), uDawn), uGold);
+    vec3 moon = mix(col, luma(col) * vec3(0.55, 0.78, 1.35), 0.7 - 0.5 * red); // lilies stay red
+    col = mix(col, moon * (0.46 + 0.22 * red), uNight);
     outColor = vec4(col, 1.0);
+  }`;
+
+  // each firefly is a quad lit cell by cell, so it glows in the same glyphs
+  const FLY_VS = `#version 300 es
+  precision highp float;
+  uniform vec2 uRes;
+  uniform float uScale;
+  uniform vec3 uFly[64]; // x, y (buffer px), brightness
+  flat out vec3 vFly;
+  void main() {
+    vFly = uFly[gl_InstanceID];
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+    gl_Position = vec4((vFly.xy + corner * 24.0 * uScale) / uRes * 2.0 - 1.0, 0.0, 1.0);
+  }`;
+
+  const flyFs = (ramp) => `#version 300 es
+  precision highp float;
+  uniform sampler2D tAtlas;
+  uniform float uScale;
+  flat in vec3 vFly;
+  out vec4 outColor;
+  void main() {
+    ivec2 size = ivec2(${CW}, ${CH});
+    ivec2 fc = ivec2(gl_FragCoord.xy);
+    ivec2 local = fc - (fc / size) * size;
+    vec2 centre = vec2(fc / size * size) + vec2(size) * 0.5;
+    float core = exp(-pow(length(centre - vFly.xy) / (4.3 * uScale), 2.0));
+    int idx = int(clamp(core * ${ramp}.0, 0.0, ${ramp - 1}.0));
+    float ink = texelFetch(tAtlas, ivec2(idx * ${CW} + local.x, local.y), 0).r;
+    float r = length(gl_FragCoord.xy - vFly.xy) / uScale;
+    float halo = exp(-r * r / 52.0) * 0.55 + exp(-r / 6.0) * 0.16 * smoothstep(24.0, 12.0, r);
+    vec3 glow = vec3(0.93, 1.0, 0.45);
+    outColor = vec4(glow * (ink * core * 1.2 + halo) * vFly.z, 1.0);
   }`;
 
   // ---- glyph atlas -------------------------------------------------------------
@@ -316,7 +356,7 @@
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
     const u = {};
-    for (const n of ["uRes", "uT", "uScale", "tPush", "uGrid", "uCover", "tColor", "tDir", "tCells", "tAtlas"]) {
+    for (const n of ["uRes", "uT", "uScale", "tPush", "uGrid", "uNight", "uGold", "uDawn", "uFly", "uCover", "tColor", "tDir", "tCells", "tAtlas"]) {
       u[n] = gl.getUniformLocation(p, n);
     }
     return { p, u };
@@ -426,6 +466,73 @@
   attrib("aKind", 2, 32, 24, 1);
   const quadVao = gl.createVertexArray();
 
+  // ---- day, night and fireflies ----------------------------------------------------
+
+  // Height of the sun over Sydney in degrees, from the clock alone, so it is
+  // right for every visitor and through the seasons and daylight saving.
+  // ?time=day, sunrise, sunset or night previews a look.
+  const asked = new URLSearchParams(location.search).get("time");
+  const preview = { day: 40, sunrise: 1, sunset: 1, night: -20 }[asked];
+
+  function sunHeight(ms) {
+    if (preview !== undefined) return preview;
+    const rad = Math.PI / 180;
+    const d = ms / 86400000 - 10957.5; // days since noon, 1 Jan 2000 UTC
+    const g = (357.529 + 0.98560028 * d) * rad;
+    const L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+    const tilt = 23.439 * rad;
+    const ra = Math.atan2(Math.cos(tilt) * Math.sin(L), Math.cos(L));
+    const dec = Math.asin(Math.sin(tilt) * Math.sin(L));
+    const hour = (280.46061837 + 360.98564736629 * d + 151.21) * rad - ra;
+    const lat = -33.87 * rad;
+    return Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(hour)) / rad;
+  }
+
+  function daylight() {
+    const sun = sunHeight(Date.now());
+    const t = Math.max(0, Math.min(1, (6 - sun) / 14)); // dark once 8 degrees under
+    // the glow is only visible near the horizon, so this never flips on screen
+    const dawn = asked === "sunrise" || sunHeight(Date.now() + 600000) > sun ? 1 : 0;
+    return { night: t * t * (3 - 2 * t), gold: Math.exp(-Math.pow((sun - 2) / 7, 2)), dawn };
+  }
+
+  const flyProgram = program(FLY_VS, flyFs(RAMP.length));
+  const flyData = new Float32Array(64 * 3);
+  let flies = [];
+
+  function releaseFlies() {
+    const rand = mulberry32(1788);
+    const count = cssW < 660 ? 20 : Math.min(64, Math.round((cssW * cssH) / 28000));
+    flies = Array.from({ length: count }, () => ({
+      x: rand() * cssW, y: rand() * cssH, // CSS px from the bottom left
+      ax: 25 + 55 * rand(), ay: 18 + 40 * rand(),
+      fx: 0.12 + 0.22 * rand(), fy: 0.16 + 0.28 * rand(),
+      blink: 0.9 + 1.3 * rand(), phase: rand() * Math.PI * 2,
+    }));
+  }
+
+  function drawFlies(seconds, night) {
+    const shown = Math.max(0, Math.min(1, (night - 0.45) / 0.4));
+    if (shown === 0) return;
+    flies.forEach((f, i) => {
+      // two slow loops each, so no path visibly repeats
+      const x = f.x + f.ax * Math.sin(seconds * f.fx * 2 + f.phase) + f.ax * 0.4 * Math.sin(seconds * f.fy * 3.7);
+      const y = f.y + f.ay * Math.sin(seconds * f.fy * 2 + f.phase * 1.7) + f.ay * 0.4 * Math.cos(seconds * f.fx * 4.3);
+      const pulse = Math.pow(0.5 + 0.5 * Math.sin(seconds * f.blink + f.phase * 3), 3);
+      flyData.set([x * scale, y * scale, shown * (0.12 + 0.88 * pulse)], i * 3);
+    });
+    gl.useProgram(flyProgram.p);
+    gl.uniform2f(flyProgram.u.uRes, W, H);
+    gl.uniform1f(flyProgram.u.uScale, scale);
+    gl.uniform3fv(flyProgram.u.uFly, flyData);
+    bind(0, atlas);
+    gl.uniform1i(flyProgram.u.tAtlas, 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, flies.length);
+    gl.disable(gl.BLEND);
+  }
+
   // one spring per grid point: where it is, how fast it moves, where it is heading
   const pushTex = gl.createTexture();
   let gridW = 0, gridH = 0, at, speed, goal;
@@ -453,6 +560,7 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
+    releaseFlies();
     const data = plant(cssW, cssH);
     instances = data.length / 8;
     gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuf);
@@ -525,7 +633,14 @@
     gl.uniform1i(glyph.u.tAtlas, 1);
     gl.uniform2f(glyph.u.uRes, W, H);
     gl.uniform1fv(glyph.u.uCover, covers);
+    const { night, gold, dawn } = daylight();
+    gl.uniform1f(glyph.u.uDawn, dawn);
+    gl.uniform1f(glyph.u.uNight, night);
+    gl.uniform1f(glyph.u.uGold, gold);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 4. fireflies over the top
+    drawFlies(performance.now() / 1000, night);
   }
 
   // ---- cursor and finger -----------------------------------------------------------
@@ -613,4 +728,5 @@
   resize();
   draw(phase);
   if (!reduced) requestAnimationFrame(frame);
+  else setInterval(() => draw(phase), 60000); // the light still moves on
 })();
