@@ -10,34 +10,17 @@
 }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
 
-  --background: #fafafa;
-  --foreground: #171717;
-  --muted: #858585;
-  --selection: rgb(23 23 23 / 12%);
-  /* The only colour on the site — the flowers. */
-  --bloom-deep: #5b2a86;
-  --bloom: #8248b8;
-  --bloom-pale: #b48ad9;
-  --stem: #3f8f4a;
+  --background: #0c1608;
+  --foreground: #f5f5f7;
+  --muted: #b9b9be;
+  --selection: rgb(255 255 255 / 20%);
 
   --measure: 36rem;
+  --glide: cubic-bezier(0.22, 0.61, 0.36, 1); /* soft landing, no overshoot */
+  --bar: calc(env(safe-area-inset-top, 0px) + 3rem);
   --serif: "Newsreader", Georgia, "Times New Roman", serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-    --muted: #b8b8b8;
-    --selection: rgb(255 255 255 / 16%);
-    --bloom-deep: #9a62d6;
-    --bloom: #b383e6;
-    --bloom-pale: #d4b4f5;
-    --stem: #5fbf6a;
-  }
 }
 
 * { box-sizing: border-box; }
@@ -62,9 +45,77 @@ body {
 main {
   position: relative;
   z-index: 1;
-  width: min(100%, var(--measure));
+  width: min(100% - 2.5rem, var(--measure));
   margin: 0 auto;
-  padding: 3rem 1rem;
+  padding-top: var(--bar);
+}
+
+/* pages without the island (404) */
+main > h1:first-child { padding-top: 3rem; }
+
+/* Text box: a black Dynamic Island grown out of the top bar. */
+.island {
+  position: relative;
+  isolation: isolate;
+  padding: 0.6rem 1.25rem 1.4rem;
+}
+
+.island-shape {
+  --corner: 2.25rem;
+  --flare: 1.1rem;
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 50%;
+  width: 100%;
+  height: 100%;
+  translate: -50% 0;
+  background: #000;
+  border-radius: 0 0 var(--corner) var(--corner);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 35%);
+  animation: island-open 0.75s cubic-bezier(0.3, 1.35, 0.45, 1) 1.25s backwards;
+}
+
+/* the inward curves where it meets the top bar */
+.island-shape::before,
+.island-shape::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: var(--flare);
+  height: var(--flare);
+}
+.island-shape::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 100%, transparent var(--flare), #000 calc(var(--flare) + 0.5px));
+}
+.island-shape::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 100%, transparent var(--flare), #000 calc(var(--flare) + 0.5px));
+}
+
+.identity, .about { animation: island-text 0.4s ease-out 1.65s backwards; }
+
+/* Hover: the island swells very slightly, still joined to the bar. Scaling
+   (not resizing) lets it move in sub-pixel steps. */
+.island-shape { transform-origin: 50% 0; transition: scale 0.7s var(--glide), box-shadow 0.7s var(--glide); }
+.identity, .about { transition: translate 0.7s var(--glide); }
+
+@media (hover: hover) {
+  .island:hover .island-shape {
+    scale: 1.018 1.028;
+    box-shadow: 0 17px 46px rgb(0 0 0 / 42%);
+  }
+  .island:hover .identity,
+  .island:hover .about { translate: 0 0.15rem; }
+}
+
+@keyframes island-open {
+  from { width: 8rem; height: 0; }
+}
+
+@keyframes island-text {
+  from { opacity: 0; filter: blur(6px); }
 }
 
 a {
@@ -97,7 +148,7 @@ nav { display: flex; flex: 1 0 auto; gap: 0.45rem; min-width: max-content; }
 nav a { flex: none; font-size: 0.88rem; }
 nav a:first-child { margin-left: auto; }
 
-.about { margin-top: 2.5rem; }
+.about { margin-top: 1.25rem; }
 
 ul {
   display: grid;
@@ -111,41 +162,21 @@ ul {
 li { display: grid; grid-template-columns: 0.8rem minmax(0, 1fr); }
 li::before { content: "\2022"; }
 
-/* Flower garden — decorative ASCII animation, drawn by flowers.js. Sits in
-   the bottom half of the viewport, behind the copy. */
+/* Grass field drawn by field.js; the gradient shows if WebGL is missing. */
 .garden {
   position: fixed;
+  top: 0;
   left: 0;
-  right: 0;
-  bottom: 0;
-  height: 70vh;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  background: linear-gradient(35deg, #0f200c, #4c6e22 55%, #14260e);
 }
 
-.garden pre {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.1;
-  white-space: pre;
-  user-select: none;
-  /* Only used to measure glyph metrics; flowers.js paints to a canvas. */
-  visibility: hidden;
-  position: absolute;
-}
-
-.garden i { font-style: normal; }
-.garden .s { color: var(--stem); opacity: 0.65; }
-.garden .d { color: var(--bloom-deep); opacity: 0.85; }
-.garden .m { color: var(--bloom); opacity: 0.75; }
-.garden .p { color: var(--bloom-pale); opacity: 0.8; }
-/* Back flower: same hues, pushed further into the distance. */
-.garden .bs { color: var(--stem); opacity: 0.3; }
-.garden .bd { color: var(--bloom-deep); opacity: 0.42; }
-.garden .bm { color: var(--bloom); opacity: 0.34; }
-.garden .bp { color: var(--bloom-pale); opacity: 0.38; }
+.garden canvas { display: block; width: 100%; height: 100%; }
 
 @media (max-width: 22rem) {
   nav { flex-basis: 100%; }
@@ -153,13 +184,15 @@ li::before { content: "\2022"; }
 }
 
 @media (min-width: 40rem) {
-  main { padding: 4rem 1.5rem; }
+  main { width: min(100% - 12rem, var(--measure)); }
+  .island { padding: 0.9rem 2rem 1.7rem; }
   .identity { column-gap: 1.5rem; }
   nav { gap: 0.6rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   a { transition: none; }
+  .island-shape, .identity, .about { animation: none; transition: none; }
 }
 
 /* Intro — the mark draws itself, holds, then recedes into the distance as the
@@ -170,7 +203,7 @@ li::before { content: "\2022"; }
   z-index: 10;
   display: grid;
   place-items: center;
-  background: var(--background);
+  background: #000;
   pointer-events: none;
   animation: intro-veil 1.7s ease-in-out forwards;
 }
@@ -212,19 +245,27 @@ li::before { content: "\2022"; }
   .intro { display: none; }
 }
 
-/* Brand mark — the logo sits to the left of the name and fades in as the
-   intro clears. Inline, so it behaves on narrow screens too. */
-.brand {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0.6rem;
+/* Black bar across the top; the island hangs from it. */
+.topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--bar);
+  z-index: 2;
+  background: #000;
 }
 
+.brand { flex: none; }
+
+/* Brand mark — pinned to the top-left corner, fading in as the intro clears. */
 .mark {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 0.6rem);
+  left: calc(env(safe-area-inset-left, 0px) + 1.25rem);
+  z-index: 3;
   display: block;
-  flex: none;
-  width: 1.5rem;
+  width: 1.8rem;
   color: var(--foreground);
   opacity: 0;
   animation: mark-in 0.45s ease-out 1.35s forwards;
@@ -236,7 +277,7 @@ li::before { content: "\2022"; }
   height: auto;
   fill: none;
   stroke: currentColor;
-  stroke-width: 9;
+  stroke-width: 8;
   stroke-linecap: round;
 }
 
@@ -246,20 +287,6 @@ li::before { content: "\2022"; }
 }
 
 .mark:hover { opacity: 1; }
-
-/* Wide screens: the logo stays pinned to the top-left corner of the window,
-   out of the name's row. Phones keep it inline, to the left of the name. */
-@media (min-width: 40rem) {
-  .mark {
-    position: fixed;
-    top: 1.75rem;
-    left: 1.75rem;
-    z-index: 2;
-    width: 1.9rem;
-  }
-
-  .mark svg { stroke-width: 8; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .mark { animation: none; opacity: 0.9; }
