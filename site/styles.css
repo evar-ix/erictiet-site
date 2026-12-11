@@ -193,6 +193,7 @@ li::before { content: "\2022"; }
 @media (prefers-reduced-motion: reduce) {
   a { transition: none; }
   .island-shape, .identity, .about { animation: none; transition: none; }
+  .clock, .clock-face, .clock-looks { transition: none; }
 }
 
 /* Intro — the mark draws itself, holds, then recedes into the distance as the
@@ -243,6 +244,62 @@ li::before { content: "\2022"; }
 
 @media (prefers-reduced-motion: reduce) {
   .intro { display: none; }
+}
+
+/* Time-of-day switch, bottom left. Shown by field.js once the field is drawn. */
+.clock {
+  position: fixed;
+  left: calc(env(safe-area-inset-left, 0px) + 1rem);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 1rem);
+  z-index: 2;
+  width: 2.4rem; /* one button */
+  height: 2.4rem;
+  overflow: hidden;
+  background: #000;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  transition: width 0.4s var(--glide);
+}
+.clock[hidden] { display: none; }
+.clock.open { width: 8.55rem; } /* four buttons */
+
+/* the clock and the four looks share the same spot and cross-fade */
+.clock-face,
+.clock-looks {
+  position: absolute;
+  top: 0.25rem;
+  left: 0.25rem;
+  transition: opacity 0.25s ease, visibility 0.25s;
+}
+.clock-looks { display: flex; gap: 0.15rem; opacity: 0; visibility: hidden; }
+.clock.open .clock-looks { opacity: 1; visibility: visible; }
+.clock.open .clock-face { opacity: 0; visibility: hidden; }
+
+.clock button {
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+.clock button:hover { color: var(--foreground); }
+.clock button[aria-pressed="true"] { background: rgb(255 255 255 / 18%); color: var(--foreground); }
+.clock button:focus-visible { outline: 2px solid var(--foreground); outline-offset: -2px; }
+
+.clock svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Black bar across the top; the island hangs from it. */

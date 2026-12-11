@@ -470,12 +470,7 @@
 
   // Height of the sun over Sydney in degrees, from the clock alone, so it is
   // right for every visitor and through the seasons and daylight saving.
-  // ?time=day, sunrise, sunset or night previews a look.
-  const asked = new URLSearchParams(location.search).get("time");
-  const preview = { day: 40, sunrise: 1, sunset: 1, night: -20 }[asked];
-
   function sunHeight(ms) {
-    if (preview !== undefined) return preview;
     const rad = Math.PI / 180;
     const d = ms / 86400000 - 10957.5; // days since noon, 1 Jan 2000 UTC
     const g = (357.529 + 0.98560028 * d) * rad;
@@ -488,12 +483,29 @@
     return Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(hour)) / rad;
   }
 
+  // The switch in the corner picks a look; "live" follows the sun. ?time=night
+  // and the like open the page on that look.
+  const LOOKS = { day: 40, sunrise: 1, sunset: 1, night: -20 };
+  const asked = new URLSearchParams(location.search).get("time");
+  let mode = Object.hasOwn(LOOKS, asked) ? asked : "live";
+  let light = null, lightAt = 0; // what is on screen, easing towards the choice
+
   function daylight() {
-    const sun = sunHeight(Date.now());
+    const now = performance.now();
+    const live = mode === "live";
+    const sun = live ? sunHeight(Date.now()) : LOOKS[mode];
     const t = Math.max(0, Math.min(1, (6 - sun) / 14)); // dark once 8 degrees under
-    // the glow is only visible near the horizon, so this never flips on screen
-    const dawn = asked === "sunrise" || sunHeight(Date.now() + 600000) > sun ? 1 : 0;
-    return { night: t * t * (3 - 2 * t), gold: Math.exp(-Math.pow((sun - 2) / 7, 2)), dawn };
+    const goal = {
+      night: t * t * (3 - 2 * t),
+      gold: Math.exp(-Math.pow((sun - 2) / 7, 2)),
+      // the glow is only visible near the horizon, so this never flips on screen
+      dawn: mode === "sunrise" || (live && sunHeight(Date.now() + 600000) > sun) ? 1 : 0,
+    };
+    const ease = light && !reduced ? 1 - Math.exp(-Math.min(0.1, (now - lightAt) / 1000) * 2.5) : 1;
+    light = light || { ...goal };
+    for (const key in goal) light[key] += (goal[key] - light[key]) * ease;
+    lightAt = now;
+    return light;
   }
 
   const flyProgram = program(FLY_VS, flyFs(RAMP.length));
@@ -724,6 +736,52 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => { resize(); draw(phase); }, 150);
   });
+
+  // Only the clock shows until it is hovered, tapped or tabbed to; it comes back
+  // a moment after you leave. Picking the lit look again returns to live time.
+  const clock = document.querySelector(".clock");
+  if (clock) {
+    const face = clock.querySelector(".clock-face");
+    const looks = [...clock.querySelectorAll("[data-time]")];
+    let closing = 0;
+    const show = (open) => {
+      clearTimeout(closing);
+      clock.classList.toggle("open", open);
+      face.setAttribute("aria-expanded", String(open));
+    };
+    const closeIn = (ms) => {
+      clearTimeout(closing);
+      closing = setTimeout(() => show(false), ms);
+    };
+    const mark = () => looks.forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.time === mode));
+    });
+
+    let touch = false;
+    clock.addEventListener("pointerdown", (e) => { touch = e.pointerType !== "mouse"; });
+    clock.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") show(true); });
+    clock.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") closeIn(1200); });
+    clock.addEventListener("click", (e) => {
+      const button = e.target.closest("button");
+      if (!button) return;
+      if (button === face) {
+        show(true);
+        if (e.detail === 0) looks[0].focus(); // opened from the keyboard
+        else if (touch) closeIn(4000);
+        return;
+      }
+      mode = button.dataset.time === mode ? "live" : button.dataset.time;
+      mark();
+      if (touch) closeIn(1500);
+      if (reduced) draw(phase);
+    });
+    clock.addEventListener("focusout", (e) => {
+      if (!clock.contains(e.relatedTarget) && !clock.matches(":hover")) closeIn(1200);
+    });
+    clock.addEventListener("focusin", () => clearTimeout(closing));
+    mark();
+    clock.hidden = false;
+  }
 
   resize();
   draw(phase);

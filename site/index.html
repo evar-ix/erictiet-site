@@ -43,6 +43,26 @@
       </svg>
     </a>
 
+    <div class="clock" role="group" aria-label="Time of day" hidden>
+      <button type="button" class="clock-face" aria-label="Choose time of day" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>
+      </button>
+      <div class="clock-looks">
+        <button type="button" data-time="sunrise" aria-label="Sunrise" title="Sunrise" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 10V3M9 6l3-3 3 3"/></svg>
+        </button>
+        <button type="button" data-time="day" aria-label="Day" title="Day" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+        </button>
+        <button type="button" data-time="sunset" aria-label="Sunset" title="Sunset" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 3v7M9 7l3 3 3-3"/></svg>
+        </button>
+        <button type="button" data-time="night" aria-label="Night" title="Night" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+        </button>
+      </div>
+    </div>
+
     <main>
       <header class="island">
         <div class="island-shape" aria-hidden="true"></div>
