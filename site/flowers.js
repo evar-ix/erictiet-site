@@ -1,10 +1,35 @@
-/* Decorative ASCII red spider lilies (Lycoris radiata): two plants, a small
- * faint one in the back and a large one up front in the right corner. Each
- * bare scape carries an umbel of flowers; each flower has narrow, wavy tepals
- * that curve backwards and long spindly stamens that arc up and out. Flowers
- * are real rings in 3D, tipped away so they look round from the side. Drawn
- * into a character grid and flushed to the <pre> as runs of coloured spans.
- * Motion is deliberately slow.
+/* Decorative ASCII spider lilies (Lycoris radiata), in purple.
+ *
+ * Each plant is modelled in 3D: a bare scape, two papery bracts, and an umbel
+ * of five flowers facing outwards. Every flower has six narrow, crinkled tepals
+ * that roll right back, and six stamens plus a longer style that reach forward
+ * and sweep upwards.
+ *
+ * The strokes are rendered the living-ascii way: each small cell records how
+ * much of it is covered and which way the strands under it run, then draws a
+ * 5x7 stroke glyph turned to match (8 angles x 4 weights).
+ *
+ * Stroke glyphs and dot ramp adapted from living-ascii
+ * (https://github.com/yusen-dev/living-ascii).
+ * MIT License, Copyright (c) 2026 Yusen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
  */
 (() => {
   const host = document.getElementById("flowers");
@@ -13,254 +38,346 @@
 
   const FPS = 60;
   const SPEED = 0.45; // global time scale; lower is calmer
-  const RAD = Math.PI / 180;
+  const TAU = Math.PI * 2;
+  const CW = 5, CH = 7; // cell size, CSS px
+  const UNIT = 6.6; // px; scales the stem's bow and sway
   const TONES = ["s", "d", "m", "p", "bs", "bd", "bm", "bp"];
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%";
   const ctx = canvas.getContext("2d");
   box.appendChild(canvas);
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  let cols = 0, rows = 0, aspect = 2;
-  let chars = [], tones = [];
-  let cell = { w: 6, h: 12, font: "11px monospace" }, palette = {};
-  let last = 0, t = 0;
+  // ---- glyphs --------------------------------------------------------------
 
-  function measure() {
-    const probe = document.createElement("span");
-    probe.textContent = "0".repeat(20);
-    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
-    probe.style.font = getComputedStyle(host).font;
-    document.body.appendChild(probe);
-    const r = probe.getBoundingClientRect();
-    probe.remove();
-    const glyphW = r.width / 20 || 6;
-    const line = parseFloat(getComputedStyle(host).lineHeight) || r.height || 12;
-    aspect = line / glyphW;
-    cols = Math.max(20, Math.ceil(box.clientWidth / glyphW));
-    rows = Math.max(8, Math.ceil(box.clientHeight / line));
-    chars = new Array(cols * rows);
-    tones = new Array(cols * rows);
-    cell = { w: glyphW, h: line, font: getComputedStyle(host).font };
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(box.clientWidth * dpr);
-    canvas.height = Math.round(box.clientHeight * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    readPalette();
+  const RAMP = [ // dim to bright, for cells where strands cross
+    [".....", ".....", ".....", ".....", ".....", "..#..", "....."],
+    [".....", ".....", "..#..", ".....", ".....", "..#..", "....."],
+    [".....", ".....", "..#..", ".###.", "..#..", ".....", "....."],
+    [".....", "..#..", "#.#.#", ".###.", "#.#.#", "..#..", "....."],
+    [".....", ".#.#.", "#####", ".#.#.", "#####", ".#.#.", "....."],
+  ];
+  const ANTHER = [".....", ".....", ".##..", "####.", ".##..", ".....", "....."];
+  const BINS = 8;
+  const WEIGHTS = [[1.6, 3], [3.6, 6], [3.6, 10], [3.6, 14]]; // [half length, lit px]
+
+  function strokeGlyph(theta, halfLen, halfThick) {
+    const out = [];
+    const dx = Math.cos(theta), dy = Math.sin(theta);
+    for (let y = 0; y < 7; y++) {
+      let row = "";
+      for (let x = 0; x < 5; x++) {
+        let hit = 0;
+        if (x < 4 && y > 0) {
+          for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) {
+            const px = x + (sx + 0.5) / 4 - 1.5, py = y + (sy + 0.5) / 4 - 3.5;
+            if (Math.abs(-px * dy + py * dx) <= halfThick &&
+                Math.abs(px * dx + py * dy) <= halfLen) hit++;
+          }
+        }
+        row += hit >= 5 ? "#" : ".";
+      }
+      out.push(row);
+    }
+    return out.reverse(); // built with y up; stored top row first
+  }
+
+  function fitStroke(theta, halfLen, target) {
+    let best = null, bestCost = Infinity;
+    for (let hl = 0.8; hl <= 4.6; hl += 0.1) {
+      for (let ht = 0.2; ht <= hl * 0.5; ht += 0.05) {
+        const g = strokeGlyph(theta, hl, ht);
+        const lit = g.join("").split("#").length - 1;
+        const cost = Math.abs(lit - target) * 10 + Math.abs(hl - halfLen) + ht * 0.1;
+        if (cost < bestCost) { best = g; bestCost = cost; }
+      }
+    }
+    return best;
+  }
+
+  const GLYPHS = [...RAMP, ANTHER];
+  const ANTHER_AT = RAMP.length, STROKES_AT = GLYPHS.length;
+  for (const [halfLen, lit] of WEIGHTS) {
+    for (let b = 0; b < BINS; b++) GLYPHS.push(fitStroke((b / BINS) * Math.PI, halfLen, lit));
   }
 
   // Colour and opacity per tone come from the stylesheet (.garden .s, .m, ...),
-  // so light/dark theming stays in CSS.
+  // so light/dark theming stays in CSS. One glyph strip is baked per tone.
+  let sheets = [], paint = [];
   function readPalette() {
-    palette = {};
+    sheets = []; paint = [];
     for (const name of TONES) {
       const probe = document.createElement("i");
       probe.className = name;
       probe.style.display = "none";
       box.appendChild(probe);
       const cs = getComputedStyle(probe);
-      palette[name] = { color: cs.color, alpha: parseFloat(cs.opacity) };
+      const color = cs.color, alpha = parseFloat(cs.opacity);
       probe.remove();
+      const sheet = document.createElement("canvas");
+      sheet.width = 5 * GLYPHS.length;
+      sheet.height = 7;
+      const g = sheet.getContext("2d");
+      g.fillStyle = color;
+      GLYPHS.forEach((glyph, i) => glyph.forEach((row, y) => {
+        for (let x = 0; x < 5; x++) if (row[x] === "#") g.fillRect(i * 5 + x, y, 1, 1);
+      }));
+      sheets.push(sheet);
+      paint.push({ color, alpha });
     }
   }
 
-  function put(x, y, ch, tone) {
-    x = Math.round(x); y = Math.round(y);
-    if (x < 0 || x >= cols || y < 0 || y >= rows) return;
-    const i = y * cols + x;
-    chars[i] = ch;
-    tones[i] = tone;
+  // ---- cell buffer ---------------------------------------------------------
+
+  let cols = 0, rows = 0, W = 0, H = 0, t = 0, last = 0;
+  let cover, dirC, dirS, tone, anther;
+
+  function measure() {
+    W = box.clientWidth;
+    H = box.clientHeight;
+    cols = Math.ceil(W / CW);
+    rows = Math.ceil(H / CH);
+    cover = new Float32Array(cols * rows);
+    dirC = new Float32Array(cols * rows);
+    dirS = new Float32Array(cols * rows);
+    tone = new Uint8Array(cols * rows);
+    anther = new Uint8Array(cols * rows);
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    readPalette();
   }
 
-  // Glyph that follows a stroke's direction on screen (dy is in rows, so it is
-  // scaled back to column units first).
-  function dirChar(dx, dy) {
-    const sy = dy * aspect;
-    const ang = Math.abs(Math.atan2(sy, dx)) / RAD; // 0..180
-    if (ang < 25 || ang > 155) return "-";
-    if (ang > 65 && ang < 115) return "|";
-    return dx * sy > 0 ? "\\" : "/";
+  // Lay one sample of a strand over whatever is already in the cell. The
+  // direction is stored doubled, so opposite headings agree.
+  function deposit(x, y, area, c2, s2, tn) {
+    const cx = Math.floor(x / CW), cy = Math.floor(y / CH);
+    if (cx < 0 || cx >= cols || cy < 0 || cy >= rows) return;
+    const i = cy * cols + cx;
+    const a = area / (CW * CH);
+    const keep = Math.max(0, 1 - a);
+    if (a > cover[i] * 0.12) { tone[i] = tn; anther[i] = 0; }
+    cover[i] = cover[i] * keep + a;
+    dirC[i] = dirC[i] * keep + c2 * a;
+    dirS[i] = dirS[i] * keep + s2 * a;
   }
 
-  // Each flower is a real ring in 3D, tipped away from the viewer so on screen
-  // it flattens to an ellipse, then leaned by `beta` so it points away from the
-  // stalk. (rho, phi, y3) = radius, azimuth and height above the flower's plane.
-  function makeProj(cx, cy, tilt, beta) {
-    const sinT = Math.sin(tilt), cosT = Math.cos(tilt);
-    const sb = Math.sin(beta), cb = Math.cos(beta);
-    return (rho, phi, y3) => {
-      const X = rho * Math.cos(phi), Z = rho * Math.sin(phi);
-      const U = y3 * cosT - Z * sinT;
-      return [cx + X * cb + U * sb, cy - (-X * sb + U * cb) / aspect];
+  // Rasterise a polyline of screen points; width(u) is in px.
+  function ribbon(pts, width, tn) {
+    const n = pts.length - 1;
+    for (let k = 0; k < n; k++) {
+      const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
+      const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+      if (len < 1e-3) continue;
+      const ux = dx / len, uy = dy / len;
+      const c2 = ux * ux - uy * uy, s2 = -2 * ux * uy;
+      const w = width((k + 0.5) / n);
+      const along = Math.ceil(len / 1.2), across = Math.max(1, Math.ceil(w / 1.2));
+      const area = (len / along) * (w / across);
+      for (let i = 0; i < along; i++) {
+        for (let j = 0; j < across; j++) {
+          const f = (i + 0.5) / along, o = ((j + 0.5) / across - 0.5) * w;
+          deposit(x0 + dx * f - uy * o, y0 + dy * f + ux * o, area, c2, s2, tn);
+        }
+      }
+    }
+  }
+
+  function dot(x, y, tn) {
+    const cx = Math.floor(x / CW), cy = Math.floor(y / CH);
+    if (cx < 0 || cx >= cols || cy < 0 || cy >= rows) return;
+    const i = cy * cols + cx;
+    cover[i] = 1; tone[i] = tn; anther[i] = 1;
+  }
+
+  // ---- the plant, in 3D (x right, y up, z towards the viewer) --------------
+
+  const add = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+  const unit = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0],
+  ];
+
+  // Walk a curve from `start`, heading dir(u), for `length`.
+  function curve(start, length, dir, n) {
+    const pts = [start];
+    let p = start;
+    for (let k = 1; k <= n; k++) {
+      p = add(p, unit(dir((k - 0.5) / n)), length / n);
+      pts.push(p);
+    }
+    return pts;
+  }
+
+  // [azimuth (0 faces the viewer), elevation, pedicel length]. None points
+  // straight out of the screen, so each bloom keeps its own silhouette.
+  const FLOWERS = [
+    [-1.65, 0.12, 1.35], [-0.7, -0.22, 1.1], [0.75, 0.32, 1.35],
+    [1.7, -0.05, 1.35], [3.45, 0.5, 1.15],
+  ];
+
+  // Collect the strokes of one umbel, in units of tepal length around (0,0,0).
+  function buildUmbel(time, tones) {
+    const parts = [];
+    const stroke = (pts, width, tn) => {
+      const depth = pts.reduce((sum, p) => sum + p[2] + 0.3 * p[1], 0) / pts.length;
+      parts.push({ pts, width, tn, depth });
     };
-  }
 
-  // Stamen: spindly, runs out and flicks up and forward at the tip. Drawn one
-  // glyph wide: steep stretches take one glyph per row, shallow ones one per
-  // column with `, -, _ picking the sub-row so the line reads smooth.
-  function stamen(proj, phi, L, H, tone, tip) {
-    const n = Math.ceil(L * 2.4);
-    let [px, py] = proj(0, phi, 0);
-    let lastR = -1, lastC = -1;
-    for (let k = 1; k <= n; k++) {
-      const u = k / n;
-      const [x, y] = proj(L * Math.pow(u, 0.85), phi, H * (1.8 * u * u - 0.5 * u));
-      const dx = x - px, dy = y - py;
-      px = x; py = y;
-      if (k === n) { put(x, y, tip, "p"); break; }
-      const r = Math.round(y), c = Math.round(x);
-      const vis = Math.atan2(Math.abs(dy) * aspect, Math.abs(dx)) / RAD;
-      if (vis >= 35 ? r === lastR : c === lastC) continue;
-      lastR = r; lastC = c;
-      let ch;
-      if (vis > 65) ch = "|";
-      else if (vis >= 25) ch = dx * dy > 0 ? "\\" : "/";
-      else { const f = y - r; ch = f < -0.2 ? "`" : f > 0.2 ? "_" : "-"; }
-      put(x, y, ch, u > 0.8 ? "p" : tone);
-    }
-  }
+    FLOWERS.forEach(([az, el, reach], k) => {
+      const A = unit([Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)]);
+      const S = unit(cross(A, [0, 1, 0]));
+      const U = cross(S, A);
+      const back = Math.cos(az) < -0.2;
+      const body = back ? tones.deep : tones.mid;
+      const edge = back ? tones.mid : tones.pale;
 
-  // Tepal: a narrow wavy strap that curves backwards, away from the flower's
-  // face. Built from parallel strokes that fan apart mid-way.
-  function tepal(proj, phi, L, H, seed, tone, rim) {
-    const n = Math.ceil(L * 3);
-    for (let k = 1; k <= n; k++) {
-      const u = k / n;
-      const half = 0.11 * Math.sin(Math.min(1, u * 1.1) * Math.PI);
-      const ripple = 0.1 * H * Math.sin(u * 13 + seed) * u;
-      for (let j = -1; j <= 1; j++) {
-        const [x, y] = proj(L * Math.pow(u, 0.9), phi + j * half,
-          H * (0.3 * u - 1.7 * u * u) + ripple);
-        const edge = j !== 0;
-        put(x, y, edge ? "~" : (u < 0.4 ? "#" : "%"), edge ? rim : tone);
+      // short pedicel with the swollen green ovary under the flower
+      const ped = curve([0, 0, 0], reach, (u) => add(A, [0, 1, 0], 0.9 * (1 - u)), 8);
+      const throat = ped[ped.length - 1];
+      stroke(ped, (u) => (u > 0.75 ? 0.09 : 0.035), tones.stem);
+
+      // six tepals: out, then rolled back on themselves, with crinkled margins
+      for (let i = 0; i < 6; i++) {
+        const phi = (i / 6) * TAU + 0.52 + k * 0.4;
+        const P = add([0, 0, 0].map((_, j) => U[j] * Math.cos(phi)), S, Math.sin(phi));
+        const Q = cross(A, P);
+        const breathe = 0.05 * Math.sin(time * 0.7 + i + k * 2);
+        const rib = curve(throat, 0.95, (u) => {
+          const bend = 0.55 + (3.0 + breathe) * Math.pow(u, 1.25);
+          return add(A.map((v) => v * Math.cos(bend)), P, Math.sin(bend));
+        }, 16);
+        const n = rib.length - 1;
+        const half = (u) => 0.058 * Math.sin(Math.PI * Math.min(1, 0.08 + u * 0.9));
+        stroke(rib, (u) => 0.025 + half(u) * 1.3, body);
+        for (const side of [-1, 1]) {
+          const margin = rib.map((p, s) => {
+            const u = s / n;
+            const ripple = 0.026 * Math.sin(u * 22 + i * 1.9 + side);
+            return add(add(p, Q, side * (half(u) + ripple * u)), P, ripple);
+          });
+          stroke(margin, () => 0.012, edge);
+        }
       }
-    }
-  }
 
-  // One flower: six tepals and seven stamens (six plus the pistil), drawn
-  // back-to-front by azimuth so the near side overlaps the far side.
-  function flower(cx, cy, L, time, o) {
-    const t = o.tones;
-    const TAU = Math.PI * 2;
-    const proj = makeProj(cx, cy, o.tilt, o.beta);
-    const items = [];
-    for (let i = 0; i < 7; i++) items.push({ phi: (i / 7) * TAU + 0.2, stamen: true, i });
-    for (let i = 0; i < 6; i++) items.push({ phi: (i / 6) * TAU + 0.6, stamen: false, i });
-    items.sort((a, b) => Math.sin(a.phi) - Math.sin(b.phi));
-    for (const it of items) {
-      const front = Math.sin(it.phi) > 0;
-      if (it.stamen) {
-        const len = L * (it.i === 0 ? 1.25 : 1 + 0.12 * Math.sin(it.i * 2.7));
-        const wave = 1 + Math.sin(time * 0.8 + it.i + o.seed) * 0.05;
-        stamen(proj, it.phi, len, L * 0.5 * wave, front ? t.mid : t.deep, "o");
-      } else {
-        tepal(proj, it.phi, L * 0.48, L * 0.5, it.i * 1.9 + time * 0.4,
-          front ? t.mid : t.deep, front ? t.pale : t.mid);
+      // six stamens and the style: forward and slightly down, then sweeping up
+      for (let i = 0; i < 7; i++) {
+        const style = i === 6;
+        const spread = style ? 0 : (i - 2.5) * 0.24;
+        const droop = style ? 0.55 : 0.4 + 0.13 * ((i * 3) % 4);
+        const len = style ? 2.35 : 1.8 + 0.09 * ((i * 5) % 6);
+        const ph = k * 1.7 + i * 0.9;
+        const pts = curve(throat, len, (u) => {
+          // tips lag the base, so each gust travels up the filament
+          const lag = Math.sin(time * 1.1 + ph - 2 * u) * 0.09 * u;
+          let d = add(A, S, spread * (1 - 0.5 * u) + lag);
+          d = add(d, U, -droop * (1 - u));
+          return add(d, [0, 1, 0], 1.7 * (1 - Math.max(0, A[1])) * u * u + lag * 0.5);
+        }, 22);
+        stroke(pts, () => 0.017, back ? tones.deep : tones.mid);
+        parts.push({ tip: pts[pts.length - 1], tn: edge, depth: parts[parts.length - 1].depth + 0.01 });
       }
+    });
+
+    // two thin bracts hanging from the top of the scape
+    for (const side of [-1, 1]) {
+      stroke(curve([0, 0, 0], 0.55, (u) => [side * (1 - u), 0.5 - 2 * u, 0.2], 8),
+        (u) => 0.07 * (1 - u), tones.stem);
     }
-    put(cx, cy, "@", t.pale);
+    return parts.sort((a, b) => a.depth - b.depth);
   }
 
-  // Short straight-ish pedicel joining a flower to the top of the stalk.
-  function pedicel(x0, y0, x1, y1, tone) {
-    const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0) * aspect) * 1.5);
-    let lastR = -1;
-    for (let k = 0; k <= n; k++) {
-      const u = k / n;
-      const x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u;
-      const r = Math.round(y);
-      if (r === lastR) continue;
-      lastR = r;
-      put(x, y, dirChar(x1 - x0, y1 - y0), tone);
-    }
-  }
-
-  // Umbel: several flowers fanned out on pedicels from the top of one scape.
-  function umbel(hx, hy, L, time, o) {
-    const ks = o.fan.map((deg, k) => ({ deg, k }));
-    // Outer flowers first so the middle one sits in front.
-    ks.sort((a, b) => Math.abs(b.deg) - Math.abs(a.deg));
-    for (const { deg, k } of ks) {
-      const beta = deg * RAD + o.lean + Math.sin(time * 0.5 + k * 1.7) * 0.04;
-      const ped = L * (0.95 + 0.5 * Math.cos(beta));
-      const fx = hx + Math.sin(beta) * ped;
-      const fy = hy - (Math.cos(beta) * ped) / aspect;
-      pedicel(hx, hy, fx, fy, o.stemTone);
-      flower(fx, fy, L * (0.88 + 0.12 * Math.cos(beta)), time, {
-        tones: o.tones, beta, seed: k * 1.3,
-        tilt: 0.4 + 0.25 * Math.abs(Math.sin(k * 2.1 + 0.5)),
-      });
+  // Project and draw an umbel with tepal length R px, its centre at (hx, hy),
+  // leaned by `lean` radians. The view looks slightly down on the flower head.
+  function umbel(hx, hy, R, lean, time, tones) {
+    const ce = Math.cos(0.22), se = Math.sin(0.22);
+    const cl = Math.cos(lean), sl = Math.sin(lean);
+    const project = ([x, y, z]) => {
+      const up = y * ce - z * se;
+      return [hx + (x * cl + up * sl) * R, hy - (up * cl - x * sl) * R];
+    };
+    for (const part of buildUmbel(time, tones)) {
+      if (part.tip) dot(...project(part.tip), part.tn);
+      else ribbon(part.pts.map(project), (u) => Math.max(1.5, part.width(u) * R), part.tn);
     }
   }
 
-  // Bare stalk from the ground at baseX up to a head at (headX, headY), bowing
-  // sideways on the way and swaying gently near the top.
-  function stem(baseX, headX, headY, bow, sway, freq, phase, time, tone, thick) {
-    const base = rows - 1;
-    const steps = Math.ceil((base - headY) * 1.6);
-    let px = baseX, hx = baseX, hy = base;
-    for (let k = 0; k <= steps; k++) {
-      const u = k / steps;
+  // Bare scape from the ground at baseX up to (headX, headY), bowing sideways
+  // on the way and swaying gently near the top.
+  function stem(baseX, headX, headY, bow, sway, freq, phase, time, tn, thick) {
+    const pts = [];
+    for (let k = 0; k <= 48; k++) {
+      const u = k / 48;
       const x = baseX + (headX - baseX) * u + bow * Math.sin(u * Math.PI) +
         sway * u * u * (Math.sin(time * freq + phase + u * 1.3) +
-          0.5 * Math.sin(time * freq * 0.43 + phase * 1.7 + u)); // slow gust on top of the sway
-      const y = base - u * (base - headY);
-      const ch = dirChar(x - px, -1);
-      if (k > 0) {
-        put(x, y, ch === "-" ? "|" : ch, tone);
-        if (thick) put(x + 1, y, ch === "-" ? "|" : ch, tone);
-      }
-      px = x; hx = x; hy = y;
+          0.5 * Math.sin(time * freq * 0.43 + phase * 1.7 + u));
+      pts.push([x, H + 4 - u * (H + 4 - headY)]);
     }
-    return [hx, hy];
+    ribbon(pts, (u) => thick * (1.15 - 0.3 * u), tn);
+    return pts[pts.length - 1];
   }
 
+  // Indices into TONES.
+  const FRONT = { stem: 0, deep: 1, mid: 2, pale: 3 };
+  const BACK = { stem: 4, deep: 5, mid: 6, pale: 7 };
+
   function draw(time) {
-    chars.fill(" ");
-    tones.fill("");
-    const narrow = cols < 100; // phones: fixed bend, small sway on top
+    cover.fill(0); dirC.fill(0); dirS.fill(0); anther.fill(0);
+    const narrow = W < 660; // phones: fixed bend, small sway on top
 
-    // Back flower (wide screens only): upper left, smaller and faint, its bare scape sweeping up
-    // from the bottom-left corner.
-    if (cols >= 100) {
-      const L = Math.max(4, Math.min(cols * (cols < 100 ? 0.08 : 0.055), rows * aspect * 0.12));
-      const hy = Math.max(rows * 0.58, L + 3);
-      const [hx, y] = stem(cols * 0.04, cols * 0.2, hy, -2, 4, 0.8, 0.6, time, "bs", false);
-      umbel(hx, y, L, time, {
-        fan: [-55, -18, 18, 55], stemTone: "bs", lean: (hx - cols * 0.2) * 0.012,
-        tones: { deep: "bd", mid: "bm", pale: "bp" },
-      });
+    // Back plant (wide screens only): upper left, smaller and faint.
+    if (!narrow) {
+      const R = Math.max(30, Math.min(W * 0.055, H * 0.12));
+      const [hx, hy] = stem(W * 0.04, W * 0.2, Math.max(H * 0.6, R * 3),
+        -2 * UNIT, 4 * UNIT, 0.8, 0.6, time, BACK.stem, R * 0.09);
+      umbel(hx, hy, R, (hx - W * 0.2) * 0.0018, time + 3, BACK);
     }
 
-    // Front flower: big, centre-right, an umbel of five on a bare thick scape
-    // rising from the bottom right.
+    // Front plant: big, its outer stamens almost touching the right edge.
     {
-      const L = Math.max(6, Math.min(cols * (cols < 100 ? 0.17 : 0.125), rows * aspect * 0.27));
-      const hy = Math.max(rows * 0.66, L * 1.25 + 3);
-      const headX = Math.max(cols * 0.5, cols - L * 2.5 - 3); // outer flowers almost touch the right edge
-      const [hx, y] = stem(Math.min(cols - 6, headX + cols * (narrow ? 0.24 : 0.1)), headX, hy, narrow ? 2.5 : 3, narrow ? -1.5 : -6, 0.65, 2.4, time, "s", true);
-      umbel(hx, y, L, time, {
-        fan: [-72, -36, 0, 36, 72], stemTone: "s", lean: (hx - headX) * 0.012,
-        tones: { deep: "d", mid: "m", pale: "p" },
-      });
+      const R = Math.max(42, Math.min(W * (narrow ? 0.14 : 0.11), H * 0.2));
+      const headX = Math.max(W * 0.5, W - R * 3.5 - 8);
+      const [hx, hy] = stem(Math.min(W - 36, headX + W * (narrow ? 0.24 : 0.1)), headX,
+        Math.max(H * 0.68, R * 3), (narrow ? 2.5 : 3) * UNIT, (narrow ? -1.5 : -6) * UNIT,
+        0.65, 2.4, time, FRONT.stem, R * 0.11);
+      umbel(hx, hy, R, (hx - headX) * 0.0018, time, FRONT);
     }
 
+    flush();
+  }
+
+  function flush() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.font = cell.font;
-    ctx.textBaseline = "middle";
-    const byTone = {};
-    for (let i = 0; i < chars.length; i++) {
-      const tone = tones[i];
-      if (tone && chars[i] !== " ") (byTone[tone] || (byTone[tone] = [])).push(i);
-    }
-    for (const tone of TONES) {
-      const cells = byTone[tone];
-      if (!cells) continue;
-      ctx.fillStyle = palette[tone].color;
-      ctx.globalAlpha = palette[tone].alpha;
-      for (const i of cells) {
-        ctx.fillText(chars[i], (i % cols) * cell.w, (Math.floor(i / cols) + 0.5) * cell.h);
+    for (let i = 0; i < cover.length; i++) {
+      const a = cover[i];
+      if (a < 0.05) continue;
+      const x = (i % cols) * CW, y = Math.floor(i / cols) * CH;
+      const tn = tone[i];
+      const { color, alpha } = paint[tn];
+      let glyph;
+      if (anther[i]) {
+        glyph = ANTHER_AT;
+      } else {
+        // faint fill behind the strokes so broad parts read as solid
+        if (a > 0.6) {
+          ctx.globalAlpha = alpha * 0.12 * Math.min(1, a);
+          ctx.fillStyle = color;
+          ctx.fillRect(x, y, CW, CH);
+        }
+        if (Math.hypot(dirC[i], dirS[i]) / a > 0.3) {
+          const theta = (0.5 * Math.atan2(dirS[i], dirC[i]) + Math.PI) % Math.PI;
+          const bin = Math.round(theta / (Math.PI / BINS)) % BINS;
+          const weight = a < 0.1 ? 0 : a < 0.22 ? 1 : a < 0.65 ? 2 : 3;
+          glyph = STROKES_AT + weight * BINS + bin;
+        } else {
+          glyph = Math.min(RAMP.length - 1, Math.floor(a * RAMP.length));
+        }
       }
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sheets[tn], glyph * 5, 0, 5, 7, x, y, CW, CH);
     }
     ctx.globalAlpha = 1;
   }
